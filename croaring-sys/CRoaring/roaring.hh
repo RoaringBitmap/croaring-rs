@@ -1,5 +1,5 @@
 // !!! DO NOT EDIT - THIS IS AN AUTO-GENERATED FILE !!!
-// Created by amalgamation.sh on 2026-11-04T18:04:16Z
+// Created by amalgamation.sh on 2026-12-03T02:21:55Z
 
 /*
  * The CRoaring project is under a dual license (Apache/MIT).
@@ -94,7 +94,26 @@ A C++ header for Roaring Bitmaps.
 #undef ROARING_API_NOT_IN_GLOBAL_NAMESPACE
 
 
+// std::expected requires C++23 and a standard library that provides it.
+#ifdef __has_include
+#if __has_include(<version>)
+#include <version>
+#endif
+#endif
+#if defined(__cpp_lib_expected) && __cpp_lib_expected >= 202202L
+#include <expected>
+#define ROARING_HAS_STD_EXPECTED 1
+#endif
+
 namespace roaring {
+
+#ifdef ROARING_HAS_STD_EXPECTED
+/**
+ * The error returned by getIndexExpected() when the value is not in the
+ * bitmap.
+ */
+enum class IndexError { NotFound };
+#endif
 
 class RoaringSetBitBiDirectionalIterator;
 
@@ -419,7 +438,7 @@ class Roaring {
     /**
      * Compute the difference between the current bitmap and the provided
      * bitmap, writing the result in the current bitmap. The provided bitmap
-     * is not modified.
+     * is not modified, unless it is the current one (`r -= r` empties it).
      */
     Roaring &operator-=(const Roaring &r) noexcept {
         api::roaring_bitmap_andnot_inplace(&roaring, &r.roaring);
@@ -441,7 +460,7 @@ class Roaring {
     /**
      * Compute the symmetric union between the current bitmap and the provided
      * bitmap, writing the result in the current bitmap. The provided bitmap
-     * is not modified.
+     * is not modified, unless it is the current one (`r ^= r` empties it).
      */
     Roaring &operator^=(const Roaring &r) noexcept {
         api::roaring_bitmap_xor_inplace(&roaring, &r.roaring);
@@ -643,7 +662,7 @@ class Roaring {
     }
 
     /**
-     * Computes the size of the symmetric difference (andnot) between two
+     * Computes the size of the symmetric difference (xor) between two
      * bitmaps.
      */
     uint64_t xor_cardinality(const Roaring &r) const noexcept {
@@ -1534,7 +1553,7 @@ class Roaring64 {
     /**
      * Compute the difference between the current bitmap and the provided
      * bitmap, writing the result in the current bitmap. The provided bitmap is
-     * not modified. Behavior is undefined if &r == this.
+     * not modified, unless it is the current one (`r -= r` empties it).
      */
     Roaring64& operator-=(const Roaring64& r) noexcept {
         api::roaring64_bitmap_andnot_inplace(roaring, r.roaring);
@@ -1552,8 +1571,8 @@ class Roaring64 {
 
     /**
      * Compute the XOR of the current bitmap and the provided bitmap, writing
-     * the result in the current bitmap. The provided bitmap is not modified.
-     * Behavior is undefined if &r == this.
+     * the result in the current bitmap. The provided bitmap is not modified,
+     * unless it is the current one (`r ^= r` empties it).
      */
     Roaring64& operator^=(const Roaring64& r) noexcept {
         api::roaring64_bitmap_xor_inplace(roaring, r.roaring);
@@ -1580,6 +1599,74 @@ class Roaring64 {
     }
 
     /**
+     * Iterates over the values in increasing order, calling iterator once for
+     * each value until it returns false. To visit all values, the iterator
+     * function should always return true.
+     *
+     * The roaring_iterator64 parameter is a pointer to a function that
+     * returns bool (true means that the iteration should continue while false
+     * means that it should stop), and takes (uint64_t element, void* ptr) as
+     * inputs.
+     */
+    void iterate(api::roaring_iterator64 iterator, void* ptr) const {
+        api::roaring64_bitmap_iterate(roaring, iterator, ptr);
+    }
+
+    /**
+     * Selects the value at index rnk in the bitmap, where the smallest value
+     * is at index 0. If rnk < cardinality(), returns true and sets *element to
+     * the value of the given rank. Otherwise, returns false.
+     */
+    bool select(uint64_t rnk, uint64_t* element) const noexcept {
+        return api::roaring64_bitmap_select(roaring, rnk, element);
+    }
+
+    /**
+     * Returns the number of values that are smaller or equal to x. Thus the
+     * rank of the smallest value is one. The rank and select functions differ
+     * in convention: this function returns 1 when ranking the smallest value,
+     * but the select function returns the smallest value when using index 0.
+     */
+    uint64_t rank(uint64_t x) const noexcept {
+        return api::roaring64_bitmap_rank(roaring, x);
+    }
+
+    /**
+     * Returns the index of x in the set, where the smallest value is at index
+     * 0, or -1 if the set does not contain x. Unlike rank(), this tells
+     * whether x is present.
+     *
+     * The result is only meaningful if the bitmap has fewer than 2^63
+     * elements. When std::expected is available (C++23), getIndexExpected()
+     * has no such limit.
+     */
+    int64_t getIndex(uint64_t x) const noexcept {
+        uint64_t index;
+        if (!api::roaring64_bitmap_get_index(roaring, x, &index)) {
+            return -1;
+        }
+        return static_cast<int64_t>(index);
+    }
+
+#ifdef ROARING_HAS_STD_EXPECTED
+    /**
+     * Returns the index of x in the set, where the smallest value is at index
+     * 0, or IndexError::NotFound if the set does not contain x. Unlike
+     * getIndex(), the index is unsigned, so it is correct for any number of
+     * elements. Only available when the standard library provides
+     * std::expected (C++23).
+     */
+    std::expected<uint64_t, IndexError> getIndexExpected(
+        uint64_t x) const noexcept {
+        uint64_t index;
+        if (!api::roaring64_bitmap_get_index(roaring, x, &index)) {
+            return std::unexpected(IndexError::NotFound);
+        }
+        return index;
+    }
+#endif
+
+    /**
      * Returns true if the bitmap is a subset of the other.
      */
     bool isSubset(const Roaring64& r) const noexcept {
@@ -1591,6 +1678,51 @@ class Roaring64 {
      */
     bool isStrictSubset(const Roaring64& r) const noexcept {
         return api::roaring64_bitmap_is_strict_subset(roaring, r.roaring);
+    }
+
+    /**
+     * Computes the size of the intersection between two bitmaps.
+     */
+    uint64_t and_cardinality(const Roaring64& r) const noexcept {
+        return api::roaring64_bitmap_and_cardinality(roaring, r.roaring);
+    }
+
+    /**
+     * Check whether the two bitmaps intersect.
+     */
+    bool intersect(const Roaring64& r) const noexcept {
+        return api::roaring64_bitmap_intersect(roaring, r.roaring);
+    }
+
+    /**
+     * Computes the Jaccard index between two bitmaps (also known as the
+     * Tanimoto distance or the Jaccard similarity coefficient). The Jaccard
+     * index is undefined if both bitmaps are empty.
+     */
+    double jaccard_index(const Roaring64& r) const noexcept {
+        return api::roaring64_bitmap_jaccard_index(roaring, r.roaring);
+    }
+
+    /**
+     * Computes the size of the union between two bitmaps.
+     */
+    uint64_t or_cardinality(const Roaring64& r) const noexcept {
+        return api::roaring64_bitmap_or_cardinality(roaring, r.roaring);
+    }
+
+    /**
+     * Computes the size of the difference (andnot) between two bitmaps.
+     */
+    uint64_t andnot_cardinality(const Roaring64& r) const noexcept {
+        return api::roaring64_bitmap_andnot_cardinality(roaring, r.roaring);
+    }
+
+    /**
+     * Computes the size of the symmetric difference (xor) between two
+     * bitmaps.
+     */
+    uint64_t xor_cardinality(const Roaring64& r) const noexcept {
+        return api::roaring64_bitmap_xor_cardinality(roaring, r.roaring);
     }
 
     /**
@@ -1755,6 +1887,14 @@ class Roaring64 {
             ROARING_TERMINATE("failed to read frozen portable bitmap");
         }
         return Roaring64(result);
+    }
+
+    /**
+     * Validate the structure of a bitmap read from an untrusted source.
+     * Returns false and sets *reason (when not null) if it is invalid.
+     */
+    bool internal_validate(const char** reason = nullptr) const noexcept {
+        return api::roaring64_bitmap_internal_validate(roaring, reason);
     }
 
     typedef Roaring64ConstIterator const_iterator;
@@ -2422,7 +2562,7 @@ class Roaring64Map {
     /**
      * Compute the difference between the current bitmap and the provided
      * bitmap, writing the result in the current bitmap. The provided bitmap
-     * is not modified.
+     * is not modified, unless it is the current one (`r -= r` empties it).
      */
     Roaring64Map &operator-=(const Roaring64Map &other) {
         if (this == &other) {
@@ -2542,7 +2682,8 @@ class Roaring64Map {
 
     /**
      * Compute the XOR of the current bitmap and the provided bitmap, writing
-     * the result in the current bitmap. The provided bitmap is not modified.
+     * the result in the current bitmap. The provided bitmap is not modified,
+     * unless it is the current one (`r ^= r` empties it).
      */
     Roaring64Map &operator^=(const Roaring64Map &other) {
         if (this == &other) {
@@ -3127,6 +3268,10 @@ class Roaring64Map {
      * The difference with rank function is that this function will return -1
      * when x isn't in the set, but the rank function will return a
      * non-negative number.
+     *
+     * The result is only meaningful if the bitmap has fewer than 2^63
+     * elements. When std::expected is available (C++23), getIndexExpected()
+     * has no such limit.
      */
     int64_t getIndex(uint64_t x) const {
         int64_t index = 0;
@@ -3143,6 +3288,32 @@ class Roaring64Map {
         }
         return -1;
     }
+
+#ifdef ROARING_HAS_STD_EXPECTED
+    /**
+     * Returns the index of x in the set, where the smallest value is at index
+     * 0, or IndexError::NotFound if the set does not contain x. Unlike
+     * getIndex(), the index is unsigned, so it is correct for any number of
+     * elements. Only available when the standard library provides
+     * std::expected (C++23).
+     */
+    std::expected<uint64_t, IndexError> getIndexExpected(uint64_t x) const {
+        auto roaring_destination = roarings.find(highBytes(x));
+        if (roaring_destination == roarings.cend()) {
+            return std::unexpected(IndexError::NotFound);
+        }
+        int64_t low_idx = roaring_destination->second.getIndex(lowBytes(x));
+        if (low_idx < 0) {
+            return std::unexpected(IndexError::NotFound);
+        }
+        uint64_t index = static_cast<uint64_t>(low_idx);
+        for (auto roaring_iter = roarings.cbegin();
+             roaring_iter != roaring_destination; ++roaring_iter) {
+            index += roaring_iter->second.cardinality();
+        }
+        return index;
+    }
+#endif
 
     /**
      * Write a bitmap to a char buffer. This is meant to be compatible with
