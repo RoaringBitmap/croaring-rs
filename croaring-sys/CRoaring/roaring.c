@@ -1,5 +1,5 @@
 // !!! DO NOT EDIT - THIS IS AN AUTO-GENERATED FILE !!!
-// Created by amalgamation.sh on 2026-12-03T02:21:55Z
+// Created by amalgamation.sh on 2026-12-05T16:44:16Z
 
 /*
  * The CRoaring project is under a dual license (Apache/MIT).
@@ -9033,22 +9033,34 @@ bool bitset_container_validate(const bitset_container_t *v, const char **reason)
 }
 
 
-// TODO: use the fast lower bound, also
-int bitset_container_number_of_runs(bitset_container_t *bc) {
-  int num_runs = 0;
-  uint64_t next_word = bc->words[0];
+int bitset_container_number_of_runs(const bitset_container_t *bc) {
+    return bitset_container_number_of_runs_up_to(bc, INT32_MAX);
+}
 
-  for (int i = 0; i < BITSET_CONTAINER_SIZE_IN_WORDS-1; ++i) {
-    uint64_t word = next_word;
-    next_word = bc->words[i+1];
-    num_runs += roaring_hamming((~word) & (word << 1)) + ( (word >> 63) & ~next_word);
-  }
-
-  uint64_t word = next_word;
-  num_runs += roaring_hamming((~word) & (word << 1));
-  if((word & 0x8000000000000000ULL) != 0)
-    num_runs++;
-  return num_runs;
+// Counts run starts: set bits whose preceding bit (possibly the top bit of
+// the previous word) is clear. Blocks of 8 empty words are skipped: OR-ing 8
+// words is cheaper than counting them and, unlike a per-word check, adds no
+// unpredictable branch. The limit is checked once per block, so the exact
+// count does not get slower.
+int32_t bitset_container_number_of_runs_up_to(const bitset_container_t *bc,
+                                              int32_t limit) {
+    const uint64_t *words = bc->words;
+    int32_t num_runs = 0;
+    uint64_t carry = 0;  // top bit of the previous word
+    for (int i = 0; i < BITSET_CONTAINER_SIZE_IN_WORDS; i += 8) {
+        const uint64_t *b = words + i;
+        if ((b[0] | b[1] | b[2] | b[3] | b[4] | b[5] | b[6] | b[7]) == 0) {
+            carry = 0;
+            continue;
+        }
+        for (int j = 0; j < 8; j++) {
+            uint64_t word = b[j];
+            num_runs += roaring_hamming(word & ~((word << 1) | carry));
+            carry = word >> 63;
+        }
+        if (num_runs > limit) return num_runs;
+    }
+    return num_runs;
 }
 
 
@@ -10800,11 +10812,15 @@ container_t *convert_run_optimize(container_t *c, uint8_t typecode_original,
                BITSET_CONTAINER_TYPE) {  // run conversions on bitset
         // does bitset need conversion to run?
         bitset_container_t *c_qua_bitset = CAST_bitset(c);
-        int32_t n_runs = bitset_container_number_of_runs(c_qua_bitset);
-        int32_t size_as_run_container =
-            run_container_serialized_size_in_bytes(n_runs);
         int32_t size_as_bitset_container =
             bitset_container_serialized_size_in_bytes();
+        // With more than size_as_bitset_container / sizeof(rle16_t) runs, a
+        // run container cannot be smaller, so the exact count is not needed
+        // (dense bitsets that stay bitsets have many runs).
+        int32_t n_runs = bitset_container_number_of_runs_up_to(
+            c_qua_bitset, size_as_bitset_container / (int32_t)sizeof(rle16_t));
+        int32_t size_as_run_container =
+            run_container_serialized_size_in_bytes(n_runs);
 
         if (size_as_bitset_container <= size_as_run_container) {
             // no conversion needed.
@@ -15811,9 +15827,73 @@ roaring_bitmap_t *roaring_bitmap_or(const roaring_bitmap_t *x1,
     return answer;
 }
 
+// How roaring_inplace_merge_bulk combines a pair of containers with the same
+// key.
+typedef enum {
+    ROARING_MERGE_OR,
+    ROARING_MERGE_XOR,
+    ROARING_MERGE_LAZY_OR,         // lazy union, no bitset conversion
+    ROARING_MERGE_LAZY_OR_BITSET,  // lazy union, converting to bitsets first
+    ROARING_MERGE_LAZY_XOR,
+} roaring_merge_op_t;
+
+// Lazy in-place union of c2 into c1, which must not be full. Takes ownership
+// of c1 and returns the result, as roaring_bitmap_lazy_or_inplace does.
+static container_t *roaring_lazy_ior_pair(container_t *c1, uint8_t type1,
+                                          const container_t *c2, uint8_t type2,
+                                          bool bitsetconversion,
+                                          uint8_t *result_type) {
+    if ((bitsetconversion == false) ||
+        (get_container_type(c1, type1) == BITSET_CONTAINER_TYPE)) {
+        c1 = get_writable_copy_if_shared(c1, &type1);
+    } else {
+        // convert to bitset
+        container_t *old_c1 = c1;
+        uint8_t old_type1 = type1;
+        c1 = container_mutable_unwrap_shared(c1, &type1);
+        c1 = container_to_bitset(c1, type1);
+        container_free(old_c1, old_type1);
+        type1 = BITSET_CONTAINER_TYPE;
+    }
+    container_t *c = container_lazy_ior(c1, type1, c2, type2, result_type);
+    if (c != c1) {  // in this instance a new container was created,
+                    // and we need to free the old one
+        container_free(c1, type1);
+    }
+    return c;
+}
+
+// Lazy in-place symmetric difference of c1 and c2. Takes ownership of c1 and
+// returns the result, which may be empty.
+static container_t *roaring_lazy_ixor_pair(container_t *c1, uint8_t type1,
+                                           const container_t *c2, uint8_t type2,
+                                           uint8_t *result_type) {
+    // We do the computation "in place" only when c1 is not a shared
+    // container. Rationale: using a shared container safely with in
+    // place computation would require making a copy and then doing the
+    // computation in place which is likely less efficient than avoiding
+    // in place entirely and always generating a new container.
+    container_t *c;
+    if (type1 == SHARED_CONTAINER_TYPE) {
+        c = container_lazy_xor(c1, type1, c2, type2, result_type);
+        shared_container_free(CAST_shared(c1));  // release
+    } else {
+        c = container_lazy_ixor(c1, type1, c2, type2, result_type);
+    }
+    return c;
+}
+
+// Finishes an in-place union or symmetric difference (op) once the structure
+// of x1 must change: a key of x2 must be inserted, or (xor) a pair of
+// containers cancelled out. Doing so in place would move the rest of x1 once
+// per changed key, which is quadratic when many keys are interleaved, so the
+// rest is merged into a new array in one pass instead. [0, dst) of x1 is
+// final; left and right are the positions in x1 and x2 where the merge
+// resumes. Xor may pass dst < left to drop the emptied container at dst.
 static void roaring_inplace_merge_bulk(roaring_bitmap_t *x1,
                                        const roaring_bitmap_t *x2, int dst,
-                                       int left, int right, bool is_xor) {
+                                       int left, int right,
+                                       roaring_merge_op_t op) {
     roaring_array_t *ra1 = &x1->high_low_container;
     const roaring_array_t *ra2 = &x2->high_low_container;
     const bool cow2 = is_cow(x2);
@@ -15868,9 +15948,12 @@ static void roaring_inplace_merge_bulk(roaring_bitmap_t *x1,
             container_t *c1 = ra1->containers[left];
             uint8_t type2 = ra2->typecodes[right];
             container_t *c2 = ra2->containers[right];
-            if (is_xor) {
+            if (op == ROARING_MERGE_XOR || op == ROARING_MERGE_LAZY_XOR) {
                 container_t *c;
-                if (type1 == SHARED_CONTAINER_TYPE) {
+                if (op == ROARING_MERGE_LAZY_XOR) {
+                    c = roaring_lazy_ixor_pair(c1, type1, c2, type2,
+                                               &result_type);
+                } else if (type1 == SHARED_CONTAINER_TYPE) {
                     c = container_xor(c1, type1, c2, type2, &result_type);
                     shared_container_free(CAST_shared(c1));
                 } else {
@@ -15881,19 +15964,22 @@ static void roaring_inplace_merge_bulk(roaring_bitmap_t *x1,
                 } else {
                     container_free(c, result_type);
                 }
-            } else {
-                if (container_is_full(c1, type1)) {
-                    ra_append(&merged, k1, c1, type1);
-                } else {
-                    container_t *c =
-                        (type1 == SHARED_CONTAINER_TYPE)
-                            ? container_or(c1, type1, c2, type2, &result_type)
-                            : container_ior(c1, type1, c2, type2, &result_type);
-                    if (c != c1) {
-                        container_free(c1, type1);
-                    }
-                    ra_append(&merged, k1, c, result_type);
+            } else if (container_is_full(c1, type1)) {
+                ra_append(&merged, k1, c1, type1);
+            } else if (op == ROARING_MERGE_OR) {
+                container_t *c =
+                    (type1 == SHARED_CONTAINER_TYPE)
+                        ? container_or(c1, type1, c2, type2, &result_type)
+                        : container_ior(c1, type1, c2, type2, &result_type);
+                if (c != c1) {
+                    container_free(c1, type1);
                 }
+                ra_append(&merged, k1, c, result_type);
+            } else {
+                container_t *c = roaring_lazy_ior_pair(
+                    c1, type1, c2, type2, op == ROARING_MERGE_LAZY_OR_BITSET,
+                    &result_type);
+                ra_append(&merged, k1, c, result_type);
             }
             left++;
             right++;
@@ -16038,12 +16124,13 @@ void roaring_bitmap_or_inplace(roaring_bitmap_t *x1,
             s2 = ra_get_key_at_index(&x2->high_low_container, (uint16_t)pos2);
 
         } else if (s1 < s2) {  // s1 < s2
-            pos1++;
+            pos1 = ra_advance_until(&x1->high_low_container, s2, pos1);
             if (pos1 == length1) break;
             s1 = ra_get_key_at_index(&x1->high_low_container, (uint16_t)pos1);
 
         } else {  // s1 > s2
-            roaring_inplace_merge_bulk(x1, x2, pos1, pos1, pos2, false);
+            roaring_inplace_merge_bulk(x1, x2, pos1, pos1, pos2,
+                                       ROARING_MERGE_OR);
             return;
         }
     }
@@ -16185,7 +16272,7 @@ void roaring_bitmap_xor_inplace(roaring_bitmap_t *x1,
             } else {
                 container_free(c, result_type);
                 roaring_inplace_merge_bulk(x1, x2, pos1, pos1 + 1, pos2 + 1,
-                                           true);
+                                           ROARING_MERGE_XOR);
                 return;
             }
 
@@ -16196,12 +16283,13 @@ void roaring_bitmap_xor_inplace(roaring_bitmap_t *x1,
             s2 = ra_get_key_at_index(&x2->high_low_container, (uint16_t)pos2);
 
         } else if (s1 < s2) {  // s1 < s2
-            pos1++;
+            pos1 = ra_advance_until(&x1->high_low_container, s2, pos1);
             if (pos1 == length1) break;
             s1 = ra_get_key_at_index(&x1->high_low_container, (uint16_t)pos1);
 
         } else {  // s1 > s2
-            roaring_inplace_merge_bulk(x1, x2, pos1, pos1, pos2, true);
+            roaring_inplace_merge_bulk(x1, x2, pos1, pos1, pos2,
+                                       ROARING_MERGE_XOR);
             return;
         }
     }
@@ -17522,29 +17610,10 @@ void roaring_bitmap_lazy_or_inplace(roaring_bitmap_t *x1,
             container_t *c1 = ra_get_container_at_index(&x1->high_low_container,
                                                         (uint16_t)pos1, &type1);
             if (!container_is_full(c1, type1)) {
-                if ((bitsetconversion == false) ||
-                    (get_container_type(c1, type1) == BITSET_CONTAINER_TYPE)) {
-                    c1 = get_writable_copy_if_shared(c1, &type1);
-                } else {
-                    // convert to bitset
-                    container_t *old_c1 = c1;
-                    uint8_t old_type1 = type1;
-                    c1 = container_mutable_unwrap_shared(c1, &type1);
-                    c1 = container_to_bitset(c1, type1);
-                    container_free(old_c1, old_type1);
-                    type1 = BITSET_CONTAINER_TYPE;
-                }
-
                 container_t *c2 = ra_get_container_at_index(
                     &x2->high_low_container, (uint16_t)pos2, &type2);
-                container_t *c =
-                    container_lazy_ior(c1, type1, c2, type2, &result_type);
-
-                if (c != c1) {  // in this instance a new container was created,
-                                // and we need to free the old one
-                    container_free(c1, type1);
-                }
-
+                container_t *c = roaring_lazy_ior_pair(
+                    c1, type1, c2, type2, bitsetconversion, &result_type);
                 ra_set_container_at_index(&x1->high_low_container, pos1, c,
                                           result_type);
             }
@@ -17556,26 +17625,16 @@ void roaring_bitmap_lazy_or_inplace(roaring_bitmap_t *x1,
             s2 = ra_get_key_at_index(&x2->high_low_container, (uint16_t)pos2);
 
         } else if (s1 < s2) {  // s1 < s2
-            pos1++;
+            pos1 = ra_advance_until(&x1->high_low_container, s2, pos1);
             if (pos1 == length1) break;
             s1 = ra_get_key_at_index(&x1->high_low_container, (uint16_t)pos1);
 
         } else {  // s1 > s2
-            container_t *c2 = ra_get_container_at_index(&x2->high_low_container,
-                                                        (uint16_t)pos2, &type2);
-            // container_t *c2_clone = container_clone(c2, type2);
-            c2 = get_copy_of_container(c2, &type2, is_cow(x2));
-            if (is_cow(x2)) {
-                ra_set_container_at_index(&x2->high_low_container, pos2, c2,
-                                          type2);
-            }
-            ra_insert_new_key_value_at(&x1->high_low_container, pos1, s2, c2,
-                                       type2);
-            pos1++;
-            length1++;
-            pos2++;
-            if (pos2 == length2) break;
-            s2 = ra_get_key_at_index(&x2->high_low_container, (uint16_t)pos2);
+            roaring_inplace_merge_bulk(x1, x2, pos1, pos1, pos2,
+                                       bitsetconversion
+                                           ? ROARING_MERGE_LAZY_OR_BITSET
+                                           : ROARING_MERGE_LAZY_OR);
+            return;
         }
     }
     if (pos1 == length1) {
@@ -17691,28 +17750,17 @@ void roaring_bitmap_lazy_xor_inplace(roaring_bitmap_t *x1,
             container_t *c2 = ra_get_container_at_index(&x2->high_low_container,
                                                         (uint16_t)pos2, &type2);
 
-            // We do the computation "in place" only when c1 is not a shared
-            // container. Rationale: using a shared container safely with in
-            // place computation would require making a copy and then doing the
-            // computation in place which is likely less efficient than avoiding
-            // in place entirely and always generating a new container.
-
-            container_t *c;
-            if (type1 == SHARED_CONTAINER_TYPE) {
-                c = container_lazy_xor(c1, type1, c2, type2, &result_type);
-                shared_container_free(CAST_shared(c1));  // release
-            } else {
-                c = container_lazy_ixor(c1, type1, c2, type2, &result_type);
-            }
-
+            container_t *c =
+                roaring_lazy_ixor_pair(c1, type1, c2, type2, &result_type);
             if (container_nonzero_cardinality(c, result_type)) {
                 ra_set_container_at_index(&x1->high_low_container, pos1, c,
                                           result_type);
                 ++pos1;
             } else {
                 container_free(c, result_type);
-                ra_remove_at_index(&x1->high_low_container, pos1);
-                --length1;
+                roaring_inplace_merge_bulk(x1, x2, pos1, pos1 + 1, pos2 + 1,
+                                           ROARING_MERGE_LAZY_XOR);
+                return;
             }
             ++pos2;
             if (pos1 == length1) break;
@@ -17721,26 +17769,14 @@ void roaring_bitmap_lazy_xor_inplace(roaring_bitmap_t *x1,
             s2 = ra_get_key_at_index(&x2->high_low_container, (uint16_t)pos2);
 
         } else if (s1 < s2) {  // s1 < s2
-            pos1++;
+            pos1 = ra_advance_until(&x1->high_low_container, s2, pos1);
             if (pos1 == length1) break;
             s1 = ra_get_key_at_index(&x1->high_low_container, (uint16_t)pos1);
 
         } else {  // s1 > s2
-            container_t *c2 = ra_get_container_at_index(&x2->high_low_container,
-                                                        (uint16_t)pos2, &type2);
-            // container_t *c2_clone = container_clone(c2, type2);
-            c2 = get_copy_of_container(c2, &type2, is_cow(x2));
-            if (is_cow(x2)) {
-                ra_set_container_at_index(&x2->high_low_container, pos2, c2,
-                                          type2);
-            }
-            ra_insert_new_key_value_at(&x1->high_low_container, pos1, s2, c2,
-                                       type2);
-            pos1++;
-            length1++;
-            pos2++;
-            if (pos2 == length2) break;
-            s2 = ra_get_key_at_index(&x2->high_low_container, (uint16_t)pos2);
+            roaring_inplace_merge_bulk(x1, x2, pos1, pos1, pos2,
+                                       ROARING_MERGE_LAZY_XOR);
+            return;
         }
     }
     if (pos1 == length1) {
@@ -19106,6 +19142,17 @@ roaring64_bitmap_t *roaring64_bitmap_create(void) {
     return r;
 }
 
+// Frees every container of `r`, leaving the slots and the ART as they are.
+// Scans the slots rather than walking the ART: the arrays are sequential and
+// the ART is not. Every slot at or above end is free, and free slots are NULL.
+static void free_containers(roaring64_bitmap_t *r) {
+    for (uint64_t i = 0; i < r->end; ++i) {
+        if (r->containers[i] != NULL) {
+            container_free(r->containers[i], r->typecodes[i]);
+        }
+    }
+}
+
 void roaring64_bitmap_free(roaring64_bitmap_t *r) {
     if (!r) {
         return;
@@ -19119,12 +19166,7 @@ void roaring64_bitmap_free(roaring64_bitmap_t *r) {
         roaring_free(r);
         return;
     }
-    art_iterator_t it = art_init_iterator(&r->art, /*first=*/true);
-    while (it.value != NULL) {
-        leaf_t leaf = (leaf_t)*it.value;
-        container_free(get_container(r, leaf), get_typecode(leaf));
-        art_iterator_next(&it);
-    }
+    free_containers(r);
     art_free(&r->art);
     roaring_free(r->containers);
     roaring_free(r->typecodes);
@@ -19210,19 +19252,13 @@ void roaring64_bitmap_overwrite(roaring64_bitmap_t *dest,
         return;
     }
 
-    // Free dest's containers.
-    art_iterator_t it = art_init_iterator(&dest->art, /*first=*/true);
-    while (it.value != NULL) {
-        leaf_t leaf = (leaf_t)*it.value;
-        container_free(get_container(dest, leaf), get_typecode(leaf));
-        art_iterator_next(&it);
-    }
+    free_containers(dest);
     art_free(&dest->art);
 
     dest->flags = 0;
-    if (dest->capacity > 0) {
-        memset(dest->containers, 0,
-               sizeof(dest->containers[0]) * dest->capacity);
+    // Slots at or above end are already NULL.
+    if (dest->end > 0) {
+        memset(dest->containers, 0, sizeof(dest->containers[0]) * dest->end);
     }
     copy_into_empty(dest, src);
 }
@@ -19821,9 +19857,10 @@ void roaring64_bitmap_clear(roaring64_bitmap_t *r) {
 uint64_t roaring64_bitmap_get_cardinality(const roaring64_bitmap_t *r) {
     // Scan the pointer array rather than the ART: the arrays are sequential
     // and the ART is not. first_free is a free-list head, not a size, so
-    // after deletes live containers can sit above it; skip NULL slots.
+    // after deletes live containers can sit above it; skip NULL slots. Every
+    // slot at or above end is free.
     uint64_t cardinality = 0;
-    for (uint64_t i = 0; i < r->capacity; ++i) {
+    for (uint64_t i = 0; i < r->end; ++i) {
         if (r->containers[i] != NULL) {
             cardinality +=
                 container_get_cardinality(r->containers[i], r->typecodes[i]);
@@ -20154,8 +20191,9 @@ bool roaring64_bitmap_internal_validate(const roaring64_bitmap_t *r,
     if (!roaring64_slots_internal_validate(r, reason)) {
         return false;
     }
-    // Every container must belong to exactly one leaf: copies keep the slot
-    // indices, and freeing goes through the leaves.
+    // Every container must belong to exactly one leaf, and every leaf to its
+    // own slot: copies keep the slot indices, and freeing and the cardinality
+    // scan the slots, so a slot outside the ART would be freed or counted.
     roaring64_validate_context_t ctx;
     ctx.r = r;
     ctx.num_leaves = 0;
