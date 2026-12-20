@@ -508,12 +508,29 @@ impl Bitset {
         &self.bitset
     }
 
-    /// Expose the raw `CRoaring` bitset mutably
+    /// Returns a mutable raw pointer to the underlying `CRoaring` bitset.
     ///
-    /// This allows calling raw `CRoaring` functions on the bitset.
+    /// This allows calling raw `CRoaring` functions that modify the bitset.
+    ///
+    /// The pointer is valid until the `Bitset` is moved, dropped, or accessed by any other means.
+    /// Any modification through it must leave a valid `bitset_t`: `array` must be null or
+    /// allocated by `CRoaring`'s allocator, `arraysize` must not exceed `capacity`, and `array`
+    /// must be valid for `capacity` words. Breaking these makes later safe calls on the `Bitset`
+    /// undefined behavior.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use ffi as croaring_sys;
+    /// use croaring::Bitset;
+    ///
+    /// let mut bitset: Bitset = [1, 2, 3].into_iter().collect();
+    /// unsafe { croaring_sys::bitset_shift_left(bitset.as_raw_mut(), 10) };
+    /// assert_eq!(bitset.iter().collect::<Vec<_>>(), [11, 12, 13]);
+    /// ```
     #[inline]
     #[must_use]
-    pub fn as_raw_mut(&mut self) -> &mut ffi::bitset_t {
-        &mut self.bitset
+    pub fn as_raw_mut(&mut self) -> *mut ffi::bitset_t {
+        &raw mut self.bitset
     }
 }
