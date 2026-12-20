@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.9.1](https://github.com/RoaringBitmap/croaring-rs/compare/croaring-v2.9.0...croaring-v2.9.1) - 2026-12-20
+
+### Fixed
+- Return raw pointer from Bitset::as_raw_mut ([#271](https://github.com/RoaringBitmap/croaring-rs/pull/271)) (by @Dr-Emann) - #272
+
+### Other
+- Update to croaring-sys 5.7.0 (by @github-actions[bot]) - #270
+- Update to croaring-sys 5.6.1 (by @github-actions[bot]) - #268
+- Update to croaring-sys 5.6.0 (by @github-actions[bot]) - #267
+- Add regression test for CRoaring from_range step hang (by @Dr-Emann) - #265
+- Update to croaring-sys 5.5.5 (by @github-actions[bot]) - #263
+- Update to croaring-sys 5.5.3 (by @github-actions[bot]) - #261
+
 ## [2.9.0](https://github.com/RoaringBitmap/croaring-rs/compare/croaring-v2.8.0...croaring-v2.9.0) - 2026-11-03
 
 ### Added
