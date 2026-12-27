@@ -1,4 +1,4 @@
-use croaring::Bitmap;
+use croaring::{Bitmap, Portable};
 use libfuzzer_sys::arbitrary::{self, Arbitrary, Unstructured};
 use std::mem;
 use std::ops::RangeInclusive;
@@ -169,6 +169,12 @@ impl BitmapCompOperation {
                 let res = lhs.and(rhs);
                 res.internal_validate().unwrap();
                 assert_eq!(res.cardinality(), lhs.and_cardinality(rhs));
+                let mut from_serialized = lhs.clone();
+                let bytes_read = from_serialized.portable_and_inplace(&rhs.serialize::<Portable>());
+                assert_eq!(bytes_read, Some(rhs.get_serialized_size_in_bytes::<Portable>()));
+                from_serialized.internal_validate().unwrap();
+                assert_eq!(from_serialized, res);
+
                 lhs.and_inplace(rhs);
                 assert_eq!(*lhs, res);
             }
@@ -181,6 +187,12 @@ impl BitmapCompOperation {
                 assert_eq!(res, Bitmap::fast_or(&[lhs, rhs]));
                 assert_eq!(res, Bitmap::fast_or_heap(&[lhs, rhs]));
 
+                let mut from_serialized = lhs.clone();
+                let bytes_read = from_serialized.portable_or_inplace(&rhs.serialize::<Portable>());
+                assert_eq!(bytes_read, Some(rhs.get_serialized_size_in_bytes::<Portable>()));
+                from_serialized.internal_validate().unwrap();
+                assert_eq!(from_serialized, res);
+
                 lhs.or_inplace(rhs);
                 assert_eq!(*lhs, res);
             }
@@ -192,6 +204,12 @@ impl BitmapCompOperation {
                 assert_eq!(res.cardinality(), lhs.xor_cardinality(rhs));
                 assert_eq!(res, Bitmap::fast_xor(&[lhs, rhs]));
 
+                let mut from_serialized = lhs.clone();
+                let bytes_read = from_serialized.portable_xor_inplace(&rhs.serialize::<Portable>());
+                assert_eq!(bytes_read, Some(rhs.get_serialized_size_in_bytes::<Portable>()));
+                from_serialized.internal_validate().unwrap();
+                assert_eq!(from_serialized, res);
+
                 lhs.xor_inplace(rhs);
                 assert_eq!(*lhs, res);
             }
@@ -201,6 +219,12 @@ impl BitmapCompOperation {
                 let res = lhs.andnot(rhs);
                 res.internal_validate().unwrap();
                 assert_eq!(res.cardinality(), lhs.andnot_cardinality(rhs));
+
+                let mut from_serialized = lhs.clone();
+                let bytes_read = from_serialized.portable_andnot_inplace(&rhs.serialize::<Portable>());
+                assert_eq!(bytes_read, Some(rhs.get_serialized_size_in_bytes::<Portable>()));
+                from_serialized.internal_validate().unwrap();
+                assert_eq!(from_serialized, res);
 
                 lhs.andnot_inplace(rhs);
                 assert_eq!(*lhs, res);

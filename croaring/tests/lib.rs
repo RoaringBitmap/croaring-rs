@@ -580,6 +580,48 @@ fn word_range_to_bitset_empty_ignores_first_word() {
 
 const FULL_CARDINALITY: u64 = 1 << 32;
 
+#[test]
+fn from_bitset_roundtrip() {
+    init();
+    let mut bitmap = expected_serialized_bitmap();
+    bitmap.add_range(0x20_0000..0x30_0000);
+    for last in [None, Some(0x40_0000), Some(0x40_FFFF)] {
+        bitmap.extend(last);
+        let bitset = bitmap.to_bitset().unwrap();
+        let from_bitset = Bitmap::from_bitset(&bitset).unwrap();
+        from_bitset.internal_validate().unwrap();
+        assert_eq!(from_bitset, bitmap);
+    }
+}
+
+#[test]
+fn from_bitset_empty() {
+    init();
+    for bitset in [
+        croaring::Bitset::new(),
+        croaring::Bitset::with_size(100_000),
+    ] {
+        let bitmap = Bitmap::from_bitset(&bitset).unwrap();
+        bitmap.internal_validate().unwrap();
+        assert!(bitmap.is_empty());
+    }
+}
+
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn from_bitset_above_u32_max() {
+    init();
+    // The words above u32::MAX are allowed only if they are zero
+    let mut bitset = croaring::Bitset::with_size((1 << 32) + 128);
+    bitset.set(u32::MAX as usize);
+    assert_eq!(
+        Bitmap::from_bitset(&bitset).unwrap(),
+        Bitmap::of(&[u32::MAX])
+    );
+    bitset.set(1 << 32);
+    assert!(Bitmap::from_bitset(&bitset).is_none());
+}
+
 fn full_bitmap() -> Bitmap {
     Bitmap::from_range(0..=u32::MAX)
 }
