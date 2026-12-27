@@ -64,6 +64,35 @@ fn check_bitmap64<D: croaring::bitmap64::Deserializer>(input: &[u8]) {
     }
 }
 
+/// Check that the in-place operations with a serialized bitmap accept the same inputs as
+/// `try_deserialize`, give the same results, and do not change the bitmap on invalid input
+macro_rules! check_portable_inplace {
+    ($bitmap:ident, $input:expr) => {{
+        let input: &[u8] = $input;
+        let rhs = $bitmap::try_deserialize::<Portable>(input);
+        let mut lhs = $bitmap::from_range(100..70_000);
+        lhs.add(200_000);
+        let ops: [(fn(&mut $bitmap, &[u8]) -> Option<usize>, fn(&mut $bitmap, &$bitmap)); 4] = [
+            ($bitmap::portable_and_inplace, $bitmap::and_inplace),
+            ($bitmap::portable_or_inplace, $bitmap::or_inplace),
+            ($bitmap::portable_xor_inplace, $bitmap::xor_inplace),
+            ($bitmap::portable_andnot_inplace, $bitmap::andnot_inplace),
+        ];
+        for (serialized_op, op) in ops {
+            let mut actual = lhs.clone();
+            let mut expected = lhs.clone();
+            let bytes_read = serialized_op(&mut actual, input);
+            assert_eq!(bytes_read.is_some(), rhs.is_some());
+            assert!(bytes_read.unwrap_or(0) <= input.len());
+            if let Some(rhs) = &rhs {
+                op(&mut expected, rhs);
+            }
+            actual.internal_validate().unwrap();
+            assert_eq!(actual, expected);
+        }
+    }};
+}
+
 #[derive(Arbitrary, Debug)]
 enum BitmapType {
     Portable32,
@@ -74,8 +103,14 @@ enum BitmapType {
 fuzz_target!(|input: (BitmapType, &[u8])| {
     let (ty, input) = input;
     match ty {
-        BitmapType::Portable32 => check_bitmap::<Portable>(input),
+        BitmapType::Portable32 => {
+            check_bitmap::<Portable>(input);
+            check_portable_inplace!(Bitmap, input);
+        }
         BitmapType::Native32 => check_bitmap::<Native>(input),
-        BitmapType::Portable64 => check_bitmap64::<Portable>(input),
+        BitmapType::Portable64 => {
+            check_bitmap64::<Portable>(input);
+            check_portable_inplace!(Bitmap64, input);
+        }
     }
 });

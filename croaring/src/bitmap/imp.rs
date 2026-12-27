@@ -1,7 +1,7 @@
 use super::serialization::{Deserializer, Serializer};
 use super::{Bitmap, Statistics};
 use crate::Bitset;
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 use core::mem;
 use core::ops::{Bound, ControlFlow, RangeBounds};
 use ffi::roaring_bitmap_t;
@@ -452,6 +452,41 @@ impl Bitmap {
         unsafe { ffi::roaring_bitmap_and_inplace(&mut self.bitmap, &other.bitmap) }
     }
 
+    /// Computes the intersection between the current bitmap and a bitmap serialized in the
+    /// [`Portable`](crate::Portable) format, and stores the result in the current bitmap.
+    ///
+    /// Returns the number of bytes read, or `None` if `buffer` does not start with a valid
+    /// serialized bitmap: the current bitmap is then unchanged. See
+    /// [`Self::portable_or_inplace`] for details.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use croaring::{Bitmap, Portable};
+    ///
+    /// let mut bitmap = Bitmap::of(&[1, 2, 3]);
+    /// let mut buf = [0; 1024];
+    /// let data: &[u8] = Bitmap::of(&[2, 3, 4])
+    ///     .try_serialize_into::<Portable>(&mut buf)
+    ///     .unwrap();
+    ///
+    /// assert_eq!(bitmap.portable_and_inplace(data), Some(data.len()));
+    /// assert_eq!(bitmap, Bitmap::of(&[2, 3]));
+    /// ```
+    #[inline]
+    #[doc(alias = "roaring_bitmap_portable_and_inplace")]
+    #[must_use = "`None` means that the buffer is invalid and that the bitmap was not modified"]
+    pub fn portable_and_inplace(&mut self, buffer: &[u8]) -> Option<usize> {
+        let bytes_read = unsafe {
+            ffi::roaring_bitmap_portable_and_inplace(
+                &mut self.bitmap,
+                buffer.as_ptr().cast::<c_char>(),
+                buffer.len(),
+            )
+        };
+        (bytes_read != 0).then_some(bytes_read)
+    }
+
     /// Or computes the union between two bitmaps and returns the result
     /// as a new bitmap
     ///
@@ -497,6 +532,51 @@ impl Bitmap {
     #[doc(alias = "roaring_bitmap_or_inplace")]
     pub fn or_inplace(&mut self, other: &Self) {
         unsafe { ffi::roaring_bitmap_or_inplace(&mut self.bitmap, &other.bitmap) }
+    }
+
+    /// Computes the union between the current bitmap and a bitmap serialized in the
+    /// [`Portable`](crate::Portable) format, and stores the result in the current bitmap.
+    ///
+    /// This is equivalent to [`Self::try_deserialize`] followed by [`Self::or_inplace`], but the
+    /// serialized bitmap is used directly from the buffer, without creating a bitmap.
+    ///
+    /// The bitmap is read from the beginning of `buffer`, which may be longer than the serialized
+    /// bitmap, and does not need to be aligned. Returns the number of bytes read.
+    ///
+    /// Returns `None` if `buffer` does not start with a valid serialized bitmap: the current bitmap
+    /// is then unchanged. The serialized bitmap is fully validated first, so `buffer` may come from
+    /// an untrusted source.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use croaring::{Bitmap, Portable};
+    ///
+    /// let mut bitmap = Bitmap::of(&[1, 2, 3]);
+    /// let mut buf = [0; 1024];
+    /// let data: &[u8] = Bitmap::of(&[2, 3, 4])
+    ///     .try_serialize_into::<Portable>(&mut buf)
+    ///     .unwrap();
+    ///
+    /// assert_eq!(bitmap.portable_or_inplace(data), Some(data.len()));
+    /// assert_eq!(bitmap, Bitmap::of(&[1, 2, 3, 4]));
+    ///
+    /// // The bitmap is unchanged if the data is invalid, here because it is truncated
+    /// assert_eq!(bitmap.portable_or_inplace(&data[..data.len() - 1]), None);
+    /// assert_eq!(bitmap, Bitmap::of(&[1, 2, 3, 4]));
+    /// ```
+    #[inline]
+    #[doc(alias = "roaring_bitmap_portable_or_inplace")]
+    #[must_use = "`None` means that the buffer is invalid and that the bitmap was not modified"]
+    pub fn portable_or_inplace(&mut self, buffer: &[u8]) -> Option<usize> {
+        let bytes_read = unsafe {
+            ffi::roaring_bitmap_portable_or_inplace(
+                &mut self.bitmap,
+                buffer.as_ptr().cast::<c_char>(),
+                buffer.len(),
+            )
+        };
+        (bytes_read != 0).then_some(bytes_read)
     }
 
     /// Computes the union between many bitmaps quickly, as opposed to having
@@ -617,6 +697,41 @@ impl Bitmap {
         unsafe { ffi::roaring_bitmap_xor_inplace(&mut self.bitmap, &other.bitmap) }
     }
 
+    /// Computes the symmetric difference (xor) between the current bitmap and a bitmap serialized in the
+    /// [`Portable`](crate::Portable) format, and stores the result in the current bitmap.
+    ///
+    /// Returns the number of bytes read, or `None` if `buffer` does not start with a valid
+    /// serialized bitmap: the current bitmap is then unchanged. See
+    /// [`Self::portable_or_inplace`] for details.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use croaring::{Bitmap, Portable};
+    ///
+    /// let mut bitmap = Bitmap::of(&[1, 2, 3]);
+    /// let mut buf = [0; 1024];
+    /// let data: &[u8] = Bitmap::of(&[2, 3, 4])
+    ///     .try_serialize_into::<Portable>(&mut buf)
+    ///     .unwrap();
+    ///
+    /// assert_eq!(bitmap.portable_xor_inplace(data), Some(data.len()));
+    /// assert_eq!(bitmap, Bitmap::of(&[1, 4]));
+    /// ```
+    #[inline]
+    #[doc(alias = "roaring_bitmap_portable_xor_inplace")]
+    #[must_use = "`None` means that the buffer is invalid and that the bitmap was not modified"]
+    pub fn portable_xor_inplace(&mut self, buffer: &[u8]) -> Option<usize> {
+        let bytes_read = unsafe {
+            ffi::roaring_bitmap_portable_xor_inplace(
+                &mut self.bitmap,
+                buffer.as_ptr().cast::<c_char>(),
+                buffer.len(),
+            )
+        };
+        (bytes_read != 0).then_some(bytes_read)
+    }
+
     /// Computes the symmetric difference (xor) between multiple bitmaps
     /// and returns new bitmap as a result.
     ///
@@ -700,6 +815,41 @@ impl Bitmap {
     #[doc(alias = "roaring_bitmap_andnot_inplace")]
     pub fn andnot_inplace(&mut self, other: &Self) {
         unsafe { ffi::roaring_bitmap_andnot_inplace(&mut self.bitmap, &other.bitmap) }
+    }
+
+    /// Computes the difference between the current bitmap and a bitmap serialized in the
+    /// [`Portable`](crate::Portable) format, and stores the result in the current bitmap.
+    ///
+    /// Returns the number of bytes read, or `None` if `buffer` does not start with a valid
+    /// serialized bitmap: the current bitmap is then unchanged. See
+    /// [`Self::portable_or_inplace`] for details.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use croaring::{Bitmap, Portable};
+    ///
+    /// let mut bitmap = Bitmap::of(&[1, 2, 3]);
+    /// let mut buf = [0; 1024];
+    /// let data: &[u8] = Bitmap::of(&[2, 3, 4])
+    ///     .try_serialize_into::<Portable>(&mut buf)
+    ///     .unwrap();
+    ///
+    /// assert_eq!(bitmap.portable_andnot_inplace(data), Some(data.len()));
+    /// assert_eq!(bitmap, Bitmap::of(&[1]));
+    /// ```
+    #[inline]
+    #[doc(alias = "roaring_bitmap_portable_andnot_inplace")]
+    #[must_use = "`None` means that the buffer is invalid and that the bitmap was not modified"]
+    pub fn portable_andnot_inplace(&mut self, buffer: &[u8]) -> Option<usize> {
+        let bytes_read = unsafe {
+            ffi::roaring_bitmap_portable_andnot_inplace(
+                &mut self.bitmap,
+                buffer.as_ptr().cast::<c_char>(),
+                buffer.len(),
+            )
+        };
+        (bytes_read != 0).then_some(bytes_read)
     }
 
     /// Flips every value in `range`: values present in the bitmap are removed, and values absent
@@ -1655,6 +1805,35 @@ impl Bitmap {
         let mut bitset = Bitset::new();
         let success = unsafe { ffi::roaring_bitmap_to_bitset(&self.bitmap, bitset.as_raw_mut()) };
         success.then_some(bitset)
+    }
+
+    /// Create a bitmap from a bitset
+    ///
+    /// The bitmap contains the index of each bit which is set in the bitset. This is the reverse
+    /// of [`Self::to_bitset`].
+    ///
+    /// Calling [`Self::run_optimize`] on the result may save space if the bitset has long runs of
+    /// set bits.
+    ///
+    /// Returns `None` if the bitset has a set bit with an index greater than [`u32::MAX`], or on
+    /// allocation failure.
+    ///
+    /// # Examples
+    /// ```
+    /// use croaring::{Bitmap, Bitset};
+    /// let bitset: Bitset = [1, 2, 100_000].into_iter().collect();
+    /// let bitmap = Bitmap::from_bitset(&bitset).unwrap();
+    /// assert_eq!(bitmap, Bitmap::of(&[1, 2, 100_000]));
+    /// ```
+    #[inline]
+    #[doc(alias = "roaring_bitmap_from_bitset")]
+    #[must_use]
+    pub fn from_bitset(bitset: &Bitset) -> Option<Self> {
+        let bitmap = unsafe { ffi::roaring_bitmap_from_bitset(bitset.as_raw()) };
+        if bitmap.is_null() {
+            return None;
+        }
+        Some(unsafe { Self::take_heap(bitmap) })
     }
 
     /// Writes a range of the bitmap's values into `words` as a bitset.
