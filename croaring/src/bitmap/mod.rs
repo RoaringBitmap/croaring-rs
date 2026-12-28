@@ -131,4 +131,4 @@ mod view;
 
 pub use self::iter::{BitmapCursor, BitmapIterator};
 pub use self::lazy::LazyBitmap;
-pub use self::serialization::{Deserializer, Serializer};
+pub use self::serialization::{Deserializer, InplaceDeserializer, Serializer};

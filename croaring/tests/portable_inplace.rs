@@ -2,6 +2,7 @@
 
 use croaring::{Bitmap, Bitmap64, Portable};
 use proptest::prelude::*;
+use std::num::NonZeroUsize;
 
 fn init() {
     #[cfg(feature = "alloc")]
@@ -33,16 +34,28 @@ macro_rules! portable_inplace_tests {
         mod $module {
             use super::*;
 
-            type SerializedOp = fn(&mut $bitmap, &[u8]) -> Option<usize>;
+            type SerializedOp = fn(&mut $bitmap, &[u8]) -> Option<NonZeroUsize>;
             type Op = fn(&mut $bitmap, &$bitmap);
 
             const OPS: [(&str, SerializedOp, Op); 4] = [
-                ("and", $bitmap::portable_and_inplace, $bitmap::and_inplace),
-                ("or", $bitmap::portable_or_inplace, $bitmap::or_inplace),
-                ("xor", $bitmap::portable_xor_inplace, $bitmap::xor_inplace),
+                (
+                    "and",
+                    $bitmap::and_inplace_serialized::<Portable>,
+                    $bitmap::and_inplace,
+                ),
+                (
+                    "or",
+                    $bitmap::or_inplace_serialized::<Portable>,
+                    $bitmap::or_inplace,
+                ),
+                (
+                    "xor",
+                    $bitmap::xor_inplace_serialized::<Portable>,
+                    $bitmap::xor_inplace,
+                ),
                 (
                     "andnot",
-                    $bitmap::portable_andnot_inplace,
+                    $bitmap::andnot_inplace_serialized::<Portable>,
                     $bitmap::andnot_inplace,
                 ),
             ];
@@ -107,7 +120,7 @@ macro_rules! portable_inplace_tests {
                     assert_eq!(bytes_read.is_some(), rhs.is_some(), "{name}");
                     if let Some(rhs) = &rhs {
                         op(&mut expected, rhs);
-                        assert!(bytes_read.unwrap() <= data.len(), "{name}");
+                        assert!(bytes_read.unwrap().get() <= data.len(), "{name}");
                     }
                     actual.internal_validate().unwrap();
                     assert_eq!(actual, expected, "{name}");
@@ -166,7 +179,7 @@ macro_rules! portable_inplace_tests {
                         assert!(check(lhs, &buffer[offset..]));
                         for (name, serialized_op, _) in OPS {
                             let bytes_read = serialized_op(&mut lhs.clone(), &buffer[offset..]);
-                            assert_eq!(bytes_read, Some(data.len()), "{name}");
+                            assert_eq!(bytes_read, NonZeroUsize::new(data.len()), "{name}");
                         }
                     }
                 }

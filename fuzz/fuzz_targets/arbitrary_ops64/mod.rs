@@ -2,6 +2,7 @@ use croaring::bitmap64::Bitmap64Cursor;
 use croaring::{bitmap64, Bitmap64, Bitmap64View, Frozen, Portable, Treemap};
 use libfuzzer_sys::arbitrary::{self, Arbitrary, Unstructured};
 use std::mem;
+use std::num::NonZeroUsize;
 use std::ops::RangeInclusive;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -74,8 +75,8 @@ impl BitmapMutBinop {
             BitmapMutBinop::And => {
                 let expected = lhs.and(rhs);
                 let mut from_serialized = lhs.clone();
-                let bytes_read = from_serialized.portable_and_inplace(&rhs.serialize::<Portable>());
-                assert_eq!(bytes_read, Some(rhs.get_serialized_size_in_bytes::<Portable>()));
+                let bytes_read = from_serialized.and_inplace_serialized::<Portable>(&rhs.serialize::<Portable>());
+                assert_eq!(bytes_read, NonZeroUsize::new(rhs.get_serialized_size_in_bytes::<Portable>()));
                 from_serialized.internal_validate().unwrap();
                 assert_eq!(expected, from_serialized);
                 lhs.and_inplace(rhs);
@@ -84,8 +85,8 @@ impl BitmapMutBinop {
             BitmapMutBinop::Or => {
                 let expected = lhs.or(rhs);
                 let mut from_serialized = lhs.clone();
-                let bytes_read = from_serialized.portable_or_inplace(&rhs.serialize::<Portable>());
-                assert_eq!(bytes_read, Some(rhs.get_serialized_size_in_bytes::<Portable>()));
+                let bytes_read = from_serialized.or_inplace_serialized::<Portable>(&rhs.serialize::<Portable>());
+                assert_eq!(bytes_read, NonZeroUsize::new(rhs.get_serialized_size_in_bytes::<Portable>()));
                 from_serialized.internal_validate().unwrap();
                 assert_eq!(expected, from_serialized);
                 lhs.or_inplace(rhs);
@@ -94,8 +95,8 @@ impl BitmapMutBinop {
             BitmapMutBinop::Xor => {
                 let expected = lhs.xor(rhs);
                 let mut from_serialized = lhs.clone();
-                let bytes_read = from_serialized.portable_xor_inplace(&rhs.serialize::<Portable>());
-                assert_eq!(bytes_read, Some(rhs.get_serialized_size_in_bytes::<Portable>()));
+                let bytes_read = from_serialized.xor_inplace_serialized::<Portable>(&rhs.serialize::<Portable>());
+                assert_eq!(bytes_read, NonZeroUsize::new(rhs.get_serialized_size_in_bytes::<Portable>()));
                 from_serialized.internal_validate().unwrap();
                 assert_eq!(expected, from_serialized);
                 lhs.xor_inplace(rhs);
@@ -104,8 +105,8 @@ impl BitmapMutBinop {
             BitmapMutBinop::AndNot => {
                 let expected = lhs.andnot(rhs);
                 let mut from_serialized = lhs.clone();
-                let bytes_read = from_serialized.portable_andnot_inplace(&rhs.serialize::<Portable>());
-                assert_eq!(bytes_read, Some(rhs.get_serialized_size_in_bytes::<Portable>()));
+                let bytes_read = from_serialized.andnot_inplace_serialized::<Portable>(&rhs.serialize::<Portable>());
+                assert_eq!(bytes_read, NonZeroUsize::new(rhs.get_serialized_size_in_bytes::<Portable>()));
                 from_serialized.internal_validate().unwrap();
                 assert_eq!(expected, from_serialized);
                 lhs.andnot_inplace(rhs);
