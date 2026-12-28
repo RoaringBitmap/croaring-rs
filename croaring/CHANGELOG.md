@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.10.0](https://github.com/RoaringBitmap/croaring-rs/compare/croaring-v2.9.1...croaring-v2.10.0) - 2026-12-28
+
+### Added
+- Add in-place operations with serialized bitmaps, and Bitmap::from_bitset (by @lemire) - #274
+
+### Other
+- Make serialized in-place operations generic over the format (by @Dr-Emann) - #274
+- Update to croaring-sys 5.8.2 (by @github-actions[bot]) - #276
+- Update to croaring-sys 5.8.1 (by @github-actions[bot]) - #273
+
 ## [2.9.1](https://github.com/RoaringBitmap/croaring-rs/compare/croaring-v2.9.0...croaring-v2.9.1) - 2026-12-20
 
 ### Fixed
