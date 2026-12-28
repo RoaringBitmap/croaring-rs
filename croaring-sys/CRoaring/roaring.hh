@@ -1,5 +1,5 @@
 // !!! DO NOT EDIT - THIS IS AN AUTO-GENERATED FILE !!!
-// Created by amalgamation.sh on 2026-12-19T05:37:15Z
+// Created by amalgamation.sh on 2026-12-27T21:49:20Z
 
 /*
  * The CRoaring project is under a dual license (Apache/MIT).
@@ -476,6 +476,54 @@ class Roaring {
     Roaring &operator^=(const Roaring &r) noexcept {
         api::roaring_bitmap_xor_inplace(&roaring, &r.roaring);
         return *this;
+    }
+
+    /**
+     * Compute the union between the current bitmap and a bitmap serialized in
+     * the portable format, writing the result in the current bitmap.
+     * See roaring_bitmap_portable_or_inplace().
+     *
+     * Returns the number of bytes read (at most maxbytes). Returns 0 if the
+     * buffer does not contain a valid bitmap: the current bitmap is then
+     * unchanged. It is safe with untrusted input: the whole content is
+     * validated first. The buffer is not modified and it is not used after the
+     * call.
+     */
+    size_t portableOrInplace(const char *buf, size_t maxbytes) noexcept {
+        return api::roaring_bitmap_portable_or_inplace(&roaring, buf, maxbytes);
+    }
+
+    /**
+     * Compute the intersection between the current bitmap and a
+     * bitmap serialized in the portable format, writing the result in the
+     * current bitmap. The accepted inputs, the returned value and the
+     * guarantees are the same as for portableOrInplace().
+     */
+    size_t portableAndInplace(const char *buf, size_t maxbytes) noexcept {
+        return api::roaring_bitmap_portable_and_inplace(&roaring, buf,
+                                                        maxbytes);
+    }
+
+    /**
+     * Compute the difference between the current bitmap and a
+     * bitmap serialized in the portable format, writing the result in the
+     * current bitmap. The accepted inputs, the returned value and the
+     * guarantees are the same as for portableOrInplace().
+     */
+    size_t portableAndnotInplace(const char *buf, size_t maxbytes) noexcept {
+        return api::roaring_bitmap_portable_andnot_inplace(&roaring, buf,
+                                                           maxbytes);
+    }
+
+    /**
+     * Compute the symmetric difference between the current bitmap and a
+     * bitmap serialized in the portable format, writing the result in the
+     * current bitmap. The accepted inputs, the returned value and the
+     * guarantees are the same as for portableOrInplace().
+     */
+    size_t portableXorInplace(const char *buf, size_t maxbytes) noexcept {
+        return api::roaring_bitmap_portable_xor_inplace(&roaring, buf,
+                                                        maxbytes);
     }
 
     /**
@@ -1590,6 +1638,55 @@ class Roaring64 {
     Roaring64& operator^=(const Roaring64& r) noexcept {
         api::roaring64_bitmap_xor_inplace(roaring, r.roaring);
         return *this;
+    }
+
+    /**
+     * Compute the union between the current bitmap and a bitmap serialized in
+     * the portable format, writing the result in the current bitmap, which must
+     * not be a read-only view. See roaring64_bitmap_portable_or_inplace().
+     *
+     * Returns the number of bytes read (at most maxbytes). Returns 0 if the
+     * buffer does not contain a valid bitmap: the current bitmap is then
+     * unchanged. It is safe with untrusted input: the whole content is
+     * validated first. The buffer is not modified and it is not used after the
+     * call.
+     */
+    size_t portableOrInplace(const char* buf, size_t maxbytes) noexcept {
+        return api::roaring64_bitmap_portable_or_inplace(roaring, buf,
+                                                         maxbytes);
+    }
+
+    /**
+     * Compute the intersection between the current bitmap and a
+     * bitmap serialized in the portable format, writing the result in the
+     * current bitmap. The accepted inputs, the returned value and the
+     * guarantees are the same as for portableOrInplace().
+     */
+    size_t portableAndInplace(const char* buf, size_t maxbytes) noexcept {
+        return api::roaring64_bitmap_portable_and_inplace(roaring, buf,
+                                                          maxbytes);
+    }
+
+    /**
+     * Compute the difference between the current bitmap and a
+     * bitmap serialized in the portable format, writing the result in the
+     * current bitmap. The accepted inputs, the returned value and the
+     * guarantees are the same as for portableOrInplace().
+     */
+    size_t portableAndnotInplace(const char* buf, size_t maxbytes) noexcept {
+        return api::roaring64_bitmap_portable_andnot_inplace(roaring, buf,
+                                                             maxbytes);
+    }
+
+    /**
+     * Compute the symmetric difference between the current bitmap and a
+     * bitmap serialized in the portable format, writing the result in the
+     * current bitmap. The accepted inputs, the returned value and the
+     * guarantees are the same as for portableOrInplace().
+     */
+    size_t portableXorInplace(const char* buf, size_t maxbytes) noexcept {
+        return api::roaring64_bitmap_portable_xor_inplace(roaring, buf,
+                                                          maxbytes);
     }
 
     /**
