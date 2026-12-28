@@ -3,6 +3,7 @@
 use croaring::{Bitmap, Bitmap64, Native, Portable};
 use libfuzzer_sys::fuzz_target;
 use libfuzzer_sys::arbitrary::{self, Arbitrary};
+use std::num::NonZeroUsize;
 
 fn check_bitmap<D: croaring::bitmap::Deserializer>(input: &[u8]) {
     let bitmap = Bitmap::try_deserialize::<D>(input);
@@ -72,18 +73,18 @@ macro_rules! check_portable_inplace {
         let rhs = $bitmap::try_deserialize::<Portable>(input);
         let mut lhs = $bitmap::from_range(100..70_000);
         lhs.add(200_000);
-        let ops: [(fn(&mut $bitmap, &[u8]) -> Option<usize>, fn(&mut $bitmap, &$bitmap)); 4] = [
-            ($bitmap::portable_and_inplace, $bitmap::and_inplace),
-            ($bitmap::portable_or_inplace, $bitmap::or_inplace),
-            ($bitmap::portable_xor_inplace, $bitmap::xor_inplace),
-            ($bitmap::portable_andnot_inplace, $bitmap::andnot_inplace),
+        let ops: [(fn(&mut $bitmap, &[u8]) -> Option<NonZeroUsize>, fn(&mut $bitmap, &$bitmap)); 4] = [
+            ($bitmap::and_inplace_serialized::<Portable>, $bitmap::and_inplace),
+            ($bitmap::or_inplace_serialized::<Portable>, $bitmap::or_inplace),
+            ($bitmap::xor_inplace_serialized::<Portable>, $bitmap::xor_inplace),
+            ($bitmap::andnot_inplace_serialized::<Portable>, $bitmap::andnot_inplace),
         ];
         for (serialized_op, op) in ops {
             let mut actual = lhs.clone();
             let mut expected = lhs.clone();
             let bytes_read = serialized_op(&mut actual, input);
             assert_eq!(bytes_read.is_some(), rhs.is_some());
-            assert!(bytes_read.unwrap_or(0) <= input.len());
+            assert!(bytes_read.is_none_or(|n| n.get() <= input.len()));
             if let Some(rhs) = &rhs {
                 op(&mut expected, rhs);
             }

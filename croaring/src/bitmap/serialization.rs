@@ -2,6 +2,7 @@ use super::Bitmap;
 use crate::serialization::{Frozen, Native, Portable};
 
 use core::ffi::{c_char, c_void};
+use core::num::NonZeroUsize;
 
 /// Trait for different formats of bitmap serialization
 pub trait Serializer: crate::sealed::Sealed {
@@ -101,6 +102,26 @@ pub trait Deserializer: crate::sealed::Sealed {
     unsafe fn try_deserialize_unchecked(buffer: &[u8]) -> Bitmap;
 }
 
+/// Trait for formats whose serialized bitmaps can be combined into an existing bitmap directly
+///
+/// See [`Bitmap::or_inplace_serialized`] for examples.
+///
+/// Every method returns the number of bytes read from the beginning of `buffer`, or `None` if
+/// `buffer` does not start with a valid serialized bitmap, in which case `bitmap` is unchanged.
+pub trait InplaceDeserializer: crate::sealed::Sealed {
+    #[doc(hidden)]
+    fn and_inplace(bitmap: &mut Bitmap, buffer: &[u8]) -> Option<NonZeroUsize>;
+
+    #[doc(hidden)]
+    fn or_inplace(bitmap: &mut Bitmap, buffer: &[u8]) -> Option<NonZeroUsize>;
+
+    #[doc(hidden)]
+    fn xor_inplace(bitmap: &mut Bitmap, buffer: &[u8]) -> Option<NonZeroUsize>;
+
+    #[doc(hidden)]
+    fn andnot_inplace(bitmap: &mut Bitmap, buffer: &[u8]) -> Option<NonZeroUsize>;
+}
+
 /// Trait for different formats of bitmap deserialization into a view without copying
 pub trait ViewDeserializer: crate::sealed::Sealed {
     /// Create a bitmap view using the passed data
@@ -165,6 +186,56 @@ impl Deserializer for Portable {
             let bitmap = ffi::roaring_bitmap_portable_deserialize(buffer.as_ptr().cast::<c_char>());
             Bitmap::take_heap(bitmap)
         }
+    }
+}
+
+impl InplaceDeserializer for Portable {
+    #[doc(alias = "roaring_bitmap_portable_and_inplace")]
+    fn and_inplace(bitmap: &mut Bitmap, buffer: &[u8]) -> Option<NonZeroUsize> {
+        let bytes_read = unsafe {
+            ffi::roaring_bitmap_portable_and_inplace(
+                &mut bitmap.bitmap,
+                buffer.as_ptr().cast::<c_char>(),
+                buffer.len(),
+            )
+        };
+        NonZeroUsize::new(bytes_read)
+    }
+
+    #[doc(alias = "roaring_bitmap_portable_or_inplace")]
+    fn or_inplace(bitmap: &mut Bitmap, buffer: &[u8]) -> Option<NonZeroUsize> {
+        let bytes_read = unsafe {
+            ffi::roaring_bitmap_portable_or_inplace(
+                &mut bitmap.bitmap,
+                buffer.as_ptr().cast::<c_char>(),
+                buffer.len(),
+            )
+        };
+        NonZeroUsize::new(bytes_read)
+    }
+
+    #[doc(alias = "roaring_bitmap_portable_xor_inplace")]
+    fn xor_inplace(bitmap: &mut Bitmap, buffer: &[u8]) -> Option<NonZeroUsize> {
+        let bytes_read = unsafe {
+            ffi::roaring_bitmap_portable_xor_inplace(
+                &mut bitmap.bitmap,
+                buffer.as_ptr().cast::<c_char>(),
+                buffer.len(),
+            )
+        };
+        NonZeroUsize::new(bytes_read)
+    }
+
+    #[doc(alias = "roaring_bitmap_portable_andnot_inplace")]
+    fn andnot_inplace(bitmap: &mut Bitmap, buffer: &[u8]) -> Option<NonZeroUsize> {
+        let bytes_read = unsafe {
+            ffi::roaring_bitmap_portable_andnot_inplace(
+                &mut bitmap.bitmap,
+                buffer.as_ptr().cast::<c_char>(),
+                buffer.len(),
+            )
+        };
+        NonZeroUsize::new(bytes_read)
     }
 }
 

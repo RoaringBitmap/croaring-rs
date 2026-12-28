@@ -9,7 +9,7 @@ mod ops;
 mod serialization;
 mod view;
 
-pub use self::serialization::{Deserializer, Serializer};
+pub use self::serialization::{Deserializer, InplaceDeserializer, Serializer};
 
 /// A Bitmap which can hold 64-bit integers
 pub struct Bitmap64 {
