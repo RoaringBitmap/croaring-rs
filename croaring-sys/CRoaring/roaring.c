@@ -1,5 +1,5 @@
 // !!! DO NOT EDIT - THIS IS AN AUTO-GENERATED FILE !!!
-// Created by amalgamation.sh on 2026-12-27T21:49:20Z
+// Created by amalgamation.sh on 2026-12-28T01:58:00Z
 
 /*
  * The CRoaring project is under a dual license (Apache/MIT).
@@ -2405,9 +2405,11 @@ static inline __m512i avx512_cx16(__m512i v, __m512i t, __mmask32 hi) {
 static inline __m512i avx512_bitonic_sort32(__m512i v) {
     v = avx512_cx16(v, _mm512_shuffle_i64x2(v, v, 0x4E), 0xFFFF0000u);  // d=16
     v = avx512_cx16(v, _mm512_shuffle_i64x2(v, v, 0xB1), 0xFF00FF00u);  // d=8
-    v = avx512_cx16(v, _mm512_shuffle_epi32(v, 0x4E), 0xF0F0F0F0u);     // d=4
-    v = avx512_cx16(v, _mm512_shuffle_epi32(v, 0xB1), 0xCCCCCCCCu);     // d=2
-    v = avx512_cx16(v, _mm512_rol_epi32(v, 16), 0xAAAAAAAAu);           // d=1
+    v = avx512_cx16(v, _mm512_shuffle_epi32(v, (_MM_PERM_ENUM)0x4E),
+                    0xF0F0F0F0u);  // d=4
+    v = avx512_cx16(v, _mm512_shuffle_epi32(v, (_MM_PERM_ENUM)0xB1),
+                    0xCCCCCCCCu);                              // d=2
+    v = avx512_cx16(v, _mm512_rol_epi32(v, 16), 0xAAAAAAAAu);  // d=1
     return v;
 }
 
@@ -5517,7 +5519,7 @@ size_t art_frozen_view(const char *buf, size_t maxbytes, art_t *art) {
 #ifdef __cplusplus
 extern "C" {
 namespace roaring {
-namespace internal {
+namespace api {
 #endif
 
 extern inline void bitset_print(const bitset_t *b);
@@ -6003,7 +6005,7 @@ bool bitset_trim(bitset_t *bitset) {
 #ifdef __cplusplus
 }
 }
-}  // extern "C" { namespace roaring { namespace internal {
+}  // extern "C" { namespace roaring { namespace api {
 #endif
 /* end file src/bitset.c */
 /* begin file src/bitset_util.c */
@@ -13618,7 +13620,6 @@ extern inline bool run_container_nonzero_cardinality(const run_container_t *rc);
 extern inline int32_t run_container_serialized_size_in_bytes(int32_t num_runs);
 extern inline run_container_t *run_container_create_range(uint32_t start,
                                                           uint32_t stop);
-extern inline int run_container_cardinality(const run_container_t *run);
 
 bool run_container_add(run_container_t *run, uint16_t pos) {
     int32_t index = interleavedBinarySearch(run->runs, run->n_runs, pos);
@@ -15250,6 +15251,13 @@ void roaring_aligned_free(void* p) { global_memory_hook.aligned_free(p); }
 
 // Include after roaring.h
 
+// These functions are not in a namespace: in C++, declaring them in
+// roaring::api would declare other functions, which are not defined.
+extern inline int roaring_trailing_zeroes(unsigned long long input_num);
+extern inline int roaring_leading_zeroes(unsigned long long input_num);
+extern inline uint16_t croaring_loadu_u16(const void *p);
+extern inline uint64_t croaring_loadu_u64(const void *p);
+
 #ifdef __cplusplus
 using namespace ::roaring::internal;
 
@@ -15262,10 +15270,6 @@ namespace api {
 #define CROARING_SERIALIZATION_CONTAINER 2
 extern inline bool roaring_bitmap_contains(const roaring_bitmap_t *r,
                                            uint32_t val);
-extern inline int roaring_trailing_zeroes(unsigned long long input_num);
-extern inline int roaring_leading_zeroes(unsigned long long input_num);
-extern inline uint16_t croaring_loadu_u16(const void *p);
-extern inline uint64_t croaring_loadu_u64(const void *p);
 extern inline void roaring_bitmap_init_cleared(roaring_bitmap_t *r);
 extern inline bool roaring_bitmap_get_copy_on_write(const roaring_bitmap_t *r);
 extern inline void roaring_bitmap_set_copy_on_write(roaring_bitmap_t *r,
@@ -15339,6 +15343,10 @@ bool roaring_bitmap_init_with_capacity(roaring_bitmap_t *r, uint32_t cap) {
     return ra_init_with_capacity(&r->high_low_container, cap);
 }
 
+// This is the body of the loop of roaring_bitmap_add_many: it is slower when it
+// is not inlined. Its size is close to the limit of clang, which may inline it
+// or not depending on the rest of the source file.
+CROARING_ALWAYS_INLINE
 static inline void add_bulk_impl(roaring_bitmap_t *r,
                                  roaring_bulk_context_t *context,
                                  uint32_t val) {

@@ -1,5 +1,5 @@
 // !!! DO NOT EDIT - THIS IS AN AUTO-GENERATED FILE !!!
-// Created by amalgamation.sh on 2026-12-27T21:49:20Z
+// Created by amalgamation.sh on 2026-12-28T01:58:00Z
 
 /*
  * The CRoaring project is under a dual license (Apache/MIT).
