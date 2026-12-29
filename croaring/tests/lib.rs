@@ -622,6 +622,37 @@ fn from_bitset_above_u32_max() {
     assert!(Bitmap::from_bitset(&bitset).is_none());
 }
 
+#[test]
+fn from_bitset_words_matches_values() {
+    init();
+    let bitmap = expected_serialized_bitmap();
+    let max_words = bitmap.maximum().unwrap() / 64 + 1;
+    // Lengths around the 1024 words of a container, whose last chunk may be incomplete
+    for n_words in [0, 1, 1023, 1024, 1025, max_words] {
+        let words = expected_words(&bitmap, 0, n_words as usize);
+        let from_words = Bitmap::from_bitset_words(&words).unwrap();
+        from_words.internal_validate().unwrap();
+
+        let mut expected = bitmap.clone();
+        expected.remove_range(n_words * 64..);
+        assert_eq!(from_words, expected);
+    }
+}
+
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn from_bitset_words_above_u32_max() {
+    init();
+    let mut words = vec![0; (1 << 26) + 1];
+    words[(1 << 26) - 1] = 1 << 63;
+    assert_eq!(
+        Bitmap::from_bitset_words(&words).unwrap(),
+        Bitmap::of(&[u32::MAX])
+    );
+    words[1 << 26] = 1;
+    assert!(Bitmap::from_bitset_words(&words).is_none());
+}
+
 fn full_bitmap() -> Bitmap {
     Bitmap::from_range(0..=u32::MAX)
 }

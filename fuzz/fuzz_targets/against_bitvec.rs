@@ -151,6 +151,18 @@ impl ReadBitmapOp {
             ReadBitmapOp::AddOffset(i) => {
                 _ = b.add_offset(i);
             }
+            ReadBitmapOp::FromBitsetWords { last: Num(last) } => {
+                let mut words = vec![0u64; last as usize / 64 + 1];
+                let end = words.len() * 64;
+                for i in v[..end].iter_ones() {
+                    words[i / 64] |= 1 << (i % 64);
+                }
+                let from_words = Bitmap::from_bitset_words(&words).unwrap();
+                from_words.internal_validate().unwrap();
+                let mut expected = b.clone();
+                expected.remove_range(end as u32..);
+                assert_eq!(from_words, expected);
+            }
         }
         b.internal_validate().unwrap();
     }

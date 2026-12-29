@@ -1821,7 +1821,39 @@ impl Bitmap {
     #[doc(alias = "roaring_bitmap_from_bitset")]
     #[must_use]
     pub fn from_bitset(bitset: &Bitset) -> Option<Self> {
-        let bitmap = unsafe { ffi::roaring_bitmap_from_bitset(bitset.as_raw()) };
+        Self::from_bitset_words(bitset.as_slice())
+    }
+
+    /// Creates a bitmap from the words of a bitset.
+    ///
+    /// The bitmap contains the value `64 * k + i` if and only if bit `i` of `words[k]` is set.
+    /// This is the same as [`Self::from_bitset`], but does not require the words to be copied
+    /// into a [`Bitset`] first.
+    ///
+    /// Calling [`Self::run_optimize`] on the result may save space if there are long runs of set
+    /// bits.
+    ///
+    /// Returns `None` if a bit is set for a value greater than [`u32::MAX`], or on allocation
+    /// failure.
+    ///
+    /// # Examples
+    /// ```
+    /// use croaring::Bitmap;
+    /// let words = [1 | (1 << 6), 0, 1 << 63];
+    /// let bitmap = Bitmap::from_bitset_words(&words).unwrap();
+    /// assert_eq!(bitmap, Bitmap::of(&[0, 6, 191]));
+    /// ```
+    #[inline]
+    #[doc(alias = "roaring_bitmap_from_bitset")]
+    #[must_use]
+    pub fn from_bitset_words(words: &[u64]) -> Option<Self> {
+        let bitset = ffi::bitset_t {
+            // The C function only reads from the array, though the field is a mutable pointer
+            array: words.as_ptr().cast_mut(),
+            arraysize: words.len(),
+            capacity: words.len(),
+        };
+        let bitmap = unsafe { ffi::roaring_bitmap_from_bitset(&bitset) };
         if bitmap.is_null() {
             return None;
         }
