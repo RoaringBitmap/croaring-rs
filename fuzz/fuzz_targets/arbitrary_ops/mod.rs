@@ -58,6 +58,7 @@ pub enum ReadBitmapOp {
     Clone,
     Debug,
     WithIter(Vec<IterOperation>),
+    FromBitsetWords { last: Num },
 }
 
 #[derive(Arbitrary, Debug)]
