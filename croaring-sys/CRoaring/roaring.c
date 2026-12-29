@@ -1,5 +1,5 @@
 // !!! DO NOT EDIT - THIS IS AN AUTO-GENERATED FILE !!!
-// Created by amalgamation.sh on 2026-12-28T01:58:00Z
+// Created by amalgamation.sh on 2026-12-28T22:44:18Z
 
 /*
  * The CRoaring project is under a dual license (Apache/MIT).
@@ -1797,6 +1797,96 @@ int difference_uint16(const uint16_t *a1, int length1, const uint16_t *a2,
     }
     return k;
 }
+
+#if CROARING_IS_X64
+// When difference_vector16_inplace goes through this many values of an array
+// without moving in the other one, it tries to jump. Jumping sooner would slow
+// down the arrays of similar sizes.
+enum { DIFFERENCE_JUMP_AFTER = 32 };
+
+CROARING_TARGET_AVX2
+// The number of values in v that are no larger than max, given that v is
+// sorted.
+static inline size_t count_no_larger_epu16(__m128i v, uint16_t max) {
+    const __m128i m = _mm_set1_epi16((short)max);
+    const __m128i no_larger = _mm_cmpeq_epi16(_mm_max_epu16(v, m), m);
+    return (size_t)_mm_popcnt_u32((unsigned)_mm_movemask_epi8(no_larger)) / 2;
+}
+
+CROARING_ALLOW_UNALIGNED
+int32_t difference_vector16_inplace(uint16_t *a, int32_t card_a,
+                                    const uint16_t *b, int32_t card_b) {
+    const size_t n_a = (size_t)card_a, n_b = (size_t)card_b;
+    // Invariant: k <= i. Every write goes to a[k..], and only reaches values of
+    // a that are no longer needed.
+    size_t i = 0, j = 0, k = 0;
+    // Only the first value may be zero. We handle it here because _mm_cmpistrm
+    // stops at the first zero.
+    if (n_a > 0 && n_b > 0) {
+        i = (a[0] == 0);
+        j = (b[0] == 0);
+        k = i & (j ^ 1);
+    }
+    // Which of the values a[i], ..., a[i + 7] were found in b so far.
+    int found = 0;
+    // The value of i when j last changed, and the value of j when i did.
+    size_t last_i = i, last_j = j;
+    const bool skewed = n_a * CROARING_SKEWED_VECTOR_MERGE_RATIO < n_b ||
+                        n_b * CROARING_SKEWED_VECTOR_MERGE_RATIO < n_a;
+    while (!skewed && i + 8 <= n_a && j + 8 <= n_b) {
+        const __m128i v_a = _mm_loadu_si128((const __m128i *)(a + i));
+        const __m128i v_b = _mm_loadu_si128((const __m128i *)(b + j));
+        const uint16_t a_max = a[i + 7], b_max = b[j + 7];
+        found |= _mm_cvtsi128_si32(_mm_cmpistrm(
+            v_b, v_a, _SIDD_UWORD_OPS | _SIDD_CMP_EQUAL_ANY | _SIDD_BIT_MASK));
+        if (a_max <= b_max) {
+            // Done with this block of a.
+            const int keep = found ^ 0xFF;
+            const __m128i shuffle =
+                _mm_loadu_si128((const __m128i *)shuffle_mask16 + keep);
+            _mm_storeu_si128((__m128i *)(a + k),
+                             _mm_shuffle_epi8(v_a, shuffle));
+            k += (size_t)_mm_popcnt_u32((unsigned)keep);
+            i += 8;
+            found = 0;
+            last_j = j;
+            if (b_max == a_max) {
+                j += 8;
+                last_i = i;
+            } else if (i - last_i >= DIFFERENCE_JUMP_AFTER) {
+                // Keep all of the values smaller than the next value of b.
+                const uint16_t v = b[j + count_no_larger_epu16(v_b, a_max)];
+                const size_t next = croaring_gallop_uint16(a, i, n_a, v);
+                if (k != i) memmove(a + k, a + i, (next - i) * sizeof(*a));
+                k += next - i;
+                i = next;
+                last_i = i;
+            }
+        } else {
+            j += 8;
+            last_i = i;
+            if (j - last_j >= DIFFERENCE_JUMP_AFTER) {
+                // Skip all of the values smaller than the next value of a.
+                const uint16_t v = a[i + count_no_larger_epu16(v_a, b_max)];
+                j = croaring_gallop_uint16(b, j, n_b, v);
+                last_j = j;
+            }
+        }
+    }
+    if (found != 0) {
+        // Fewer than 8 values remain in b. Move the values of the block that
+        // were not found to its end, and continue from there.
+        size_t start = i + 8;
+        for (int bit = 7; bit >= 0; bit--) {
+            if (((found >> bit) & 1) == 0) a[--start] = a[i + (size_t)bit];
+        }
+        i = start;
+    }
+    return (int32_t)k + difference_uint16(a + i, (int)(n_a - i), b + j,
+                                          (int)(n_b - j), a + k);
+}
+CROARING_UNTARGET_AVX2
+#endif
 
 CROARING_ALLOW_UNALIGNED
 int32_t xor_uint16(const uint16_t *array_1, int32_t card_1,
@@ -7629,6 +7719,12 @@ void array_container_andnot(const array_container_t *array_1,
     if (out->capacity < array_1->cardinality)
         array_container_grow(out, array_1->cardinality, false);
 #if CROARING_IS_X64
+    if (out == array_1 && out != array_2 &&
+        (croaring_hardware_support() & ROARING_SUPPORTS_AVX2)) {
+        out->cardinality = difference_vector16_inplace(
+            out->array, out->cardinality, array_2->array, array_2->cardinality);
+        return;
+    }
     // difference_vector16 only vectorizes while 8 values remain on each
     // side, and loses to the galloping scalar code when one side is
     // much shorter.
@@ -7951,6 +8047,32 @@ void array_container_printf_as_uint32_array(const array_container_t *v,
     }
 }
 
+// GCC only vectorizes at -O2 since version 12. With AVX2, we leave the loop to
+// the compiler, which uses wider vectors at -O3.
+#if CROARING_IS_X64 && defined(__GNUC__) && !defined(__clang__) && \
+    __GNUC__ < 12 && !defined(__AVX2__)
+#define CROARING_VALIDATE_ARRAY_SSE2 1
+
+// Whether each value is larger than the previous one.
+CROARING_ALLOW_UNALIGNED
+static bool sse2_array_is_increasing(const uint16_t *array, int32_t card) {
+    __m128i bad = _mm_setzero_si128();
+    int32_t i = 1;
+    for (; i + 8 <= card; i += 8) {
+        __m128i cur = _mm_loadu_si128((const __m128i *)(array + i));
+        __m128i prev = _mm_loadu_si128((const __m128i *)(array + i - 1));
+        // the saturated difference is zero unless cur > prev
+        bad = _mm_or_si128(bad, _mm_cmpeq_epi16(_mm_subs_epu16(cur, prev),
+                                                _mm_setzero_si128()));
+    }
+    int out_of_order = _mm_movemask_epi8(bad);
+    for (; i < card; ++i) {
+        out_of_order |= (array[i] <= array[i - 1]);
+    }
+    return out_of_order == 0;
+}
+#endif
+
 /*
  * Validate the container. Returns true if valid.
  */
@@ -7981,12 +8103,17 @@ bool array_container_validate(const array_container_t *v, const char **reason) {
         *reason = "NULL array pointer";
         return false;
     }
+#if CROARING_VALIDATE_ARRAY_SSE2
+    const bool out_of_order =
+        !sse2_array_is_increasing(v->array, v->cardinality);
+#else
     // No early exit, so that compilers can vectorize the loop.
     const uint16_t *array = v->array;
     uint16_t out_of_order = 0;
     for (int i = 1; i < v->cardinality; ++i) {
         out_of_order |= (uint16_t)(array[i] <= array[i - 1]);
     }
+#endif
     if (out_of_order) {
         *reason = "array elements not strictly increasing";
         return false;
