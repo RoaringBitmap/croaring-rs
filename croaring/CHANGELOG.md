@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.11.0](https://github.com/RoaringBitmap/croaring-rs/compare/croaring-v2.10.0...croaring-v2.11.0) - 2026-12-29
+
+### Added
+- Add Bitmap::from_bitset_words (by @Dr-Emann) - #279
+
+### Other
+- Update to croaring-sys 5.8.3 (by @github-actions[bot]) - #277
+
 ## [2.10.0](https://github.com/RoaringBitmap/croaring-rs/compare/croaring-v2.9.1...croaring-v2.10.0) - 2026-12-28
 
 ### Added
